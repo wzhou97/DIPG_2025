@@ -6,11 +6,13 @@
 # Use FASTA=/path/to/hg19.fa instead of HG to build an index.
 set -Eeuo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+HELPERS="$ROOT/utils/helpers.py"
 export LC_ALL=C OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 PY=${PY:-python3}
 OUT=${OUT:-"$HERE/output"}
-SAMPLES=${SAMPLES:-"$HERE/sample.tsv"}
-RAW_DIR=${RAW_DIR:-}
+SAMPLES=${SAMPLES:-"$ROOT/data/metadata/samples.tsv"}
+RAW_DIR=${RAW_DIR-"$ROOT/rawdata"}
 THREADS=${THREADS:-4}
 SCOPE=${SCOPE:-region}
 # Scaling method adapted from doi:10.1038/s41467-018-04127-6.
@@ -32,12 +34,12 @@ action=${1:-run}
 for tool in "$PY" "$SAMTOOLS" "$BAMCOVERAGE" "$BOWTIE2" "$TRIM_GALORE" "$CUTADAPT" "$FASTQC" flock; do command -v "$tool" >/dev/null; done
 [[ -z $FASTA ]] || command -v "$BOWTIE2_BUILD" >/dev/null
 args=(--samples "$SAMPLES" --out "$OUT" --threads "$THREADS" --scope "$SCOPE" --scale-factor "$SCALE_FACTOR" --hg "$HG" --fasta "$FASTA" --raw-dir "$RAW_DIR" --names "$NAMES")
-if [[ $action == check ]]; then exec "$PY" "$HERE/helpers.py" check "${args[@]}"; fi
+if [[ $action == check ]]; then exec "$PY" "$HELPERS" check "${args[@]}"; fi
 mkdir -p "$OUT"/{bam,bw,tmp,logs,state,results,clean,reference}
 exec 9>"$OUT/state/lock"
 flock -n 9 || { echo "Output directory is locked: $OUT" >&2; exit 1; }
 # Check configuration before resuming.
-"$PY" "$HERE/helpers.py" prepare "${args[@]}"
+"$PY" "$HELPERS" prepare "${args[@]}"
 exec > >(tee -a "$OUT/logs/pipeline.log") 2>&1
 echo "$$" > "$OUT/state/pipeline.pid"
 echo RUNNING > "$OUT/state/status.txt"
@@ -98,7 +100,7 @@ while IFS=$'\t' read -r sample r1 r2; do
     fi
     read1="$clean/$sample.names.R1.fq.gz"; read2="$clean/$sample.names.R2.fq.gz"
     if needs_step "$sample.names" "$read1" "$read2"; then
-        "$PY" "$HERE/helpers.py" names "$fq1" "$fq2" "$read1" "$read2" "$NAMES" > "$OUT/logs/$sample.names.log" 2>&1
+        "$PY" "$HELPERS" names "$fq1" "$fq2" "$read1" "$read2" "$NAMES" > "$OUT/logs/$sample.names.log" 2>&1
         touch "$OUT/state/$sample.names.done"
     fi
     bam="$OUT/bam/$sample.highQuality.sorted.bam"

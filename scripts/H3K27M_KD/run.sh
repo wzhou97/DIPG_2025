@@ -2,7 +2,8 @@
 # Reproduce the spike-in-normalized DIPG17 Figure g branch only.
 set -Eeuo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/.." && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+HELPERS="$ROOT/utils/helpers.py"
 # Activate an environment containing bowtie2, samtools, bedtools and Python/pyBigWig.
 # Override these paths with environment variables when running elsewhere.
 export LC_ALL=C OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -12,8 +13,8 @@ THREADS=${THREADS:-8}
 HG=${HG:-"$ROOT/reference/hg19/index/hg19"}
 EC=${EC:-"$ROOT/reference/ecoli/index/Ecoli"}
 SIZES=${SIZES:-"$ROOT/reference/hg19/hg19.chrom.sizes"}
-SAMPLES=${SAMPLES:-"$HERE/samples.tsv"}
-# Locate FASTQ basenames under RAW_DIR (default: ../rawdata beside this script).
+SAMPLES=${SAMPLES:-"$ROOT/data/metadata/samples.tsv"}
+# Locate FASTQ basenames under RAW_DIR (default: rawdata at the repository root).
 RAW_DIR=${RAW_DIR:-"$ROOT/rawdata"}
 if [[ "${1:-run}" != run || $# -gt 1 ]]; then
     echo 'Usage: bash run.sh [run] (configure PY, HG, EC, SIZES, SAMPLES, RAW_DIR, OUT, THREADS)' >&2
@@ -21,7 +22,9 @@ if [[ "${1:-run}" != run || $# -gt 1 ]]; then
 fi
 for tool in bowtie2 samtools bedtools flock "$PY"; do command -v "$tool" >/dev/null; done
 "$PY" -c 'import pyBigWig'
-[[ -s "$SAMPLES" && -s "$SIZES" && -s "$HERE/to_bigwig.py" ]]
+for file in "$SAMPLES" "$SIZES" "$HELPERS" "$ROOT/utils/to_bigwig.py"; do
+    [[ -s "$file" ]] || { echo "Missing or empty file: $file" >&2; exit 1; }
+done
 [[ "$THREADS" =~ ^[1-9][0-9]*$ ]]
 mkdir -p "$OUT"/{processed/bam,processed/bed,processed/bedgraph,processed/bw,results,logs,state,tmp}
 exec 9>"$OUT/state/pipeline.lock"
@@ -32,6 +35,8 @@ echo RUNNING > "$OUT/state/pipeline.status"
 trap 'echo FAILED > "$OUT/state/pipeline.status"' ERR
 # Record executed commands in the pipeline log.
 set -x
+"$PY" "$HELPERS" kd-samples "$SAMPLES" > "$OUT/results/samples.resolved.tsv.part"
+mv "$OUT/results/samples.resolved.tsv.part" "$OUT/results/samples.resolved.tsv"
 BT=(--end-to-end --very-sensitive --no-mixed --no-discordant --phred33 -I 10 -X 700)
 while IFS=$'\t' read -r sample group replicate gsm run r1 r2; do
     [[ "$sample" == sample ]] && continue
@@ -40,7 +45,12 @@ while IFS=$'\t' read -r sample group replicate gsm run r1 r2; do
         r1="$RAW_DIR/${r1##*/}"
         r2="$RAW_DIR/${r2##*/}"
     fi
-    [[ -s "$r1" && -s "$r2" ]]
+    for read_file in "$r1" "$r2"; do
+        if [[ ! -s "$read_file" ]]; then
+            echo "Missing or empty FASTQ for $sample: $read_file" >&2
+            false
+        fi
+    done
     human="$OUT/processed/bam/$sample.aligned.all.bam"
     spike="$OUT/processed/bam/${sample}_spikeIn.bam"
     bed="$OUT/processed/bed/$sample"
@@ -75,16 +85,16 @@ PY
     cut -f 1,2,6 "$bed.clean.bed" |
       sort -T "$OUT/tmp" -k1,1 -k2,2n -k3,3n > "$bed.fragments.bed"
     bedtools genomecov -bg -scale "$scale" -i "$bed.fragments.bed" -g "$SIZES" > "$bg"
-    "$PY" "$HERE/to_bigwig.py" "$SIZES" "$bg" "$OUT/processed/bw/$sample.fragments.normalized.bw"
+    "$PY" "$ROOT/utils/to_bigwig.py" "$SIZES" "$bg" "$OUT/processed/bw/$sample.fragments.normalized.bw"
     touch "$OUT/state/$sample.done"
-done < "$SAMPLES"
+done < "$OUT/results/samples.resolved.tsv"
 for group in WT H3K27MKD1 H3K27MKD2; do
     bg="$OUT/processed/bedgraph/${group}_Merge.fragments.normalized.bedgraph"
     bedtools unionbedg -i \
       "$OUT/processed/bedgraph/${group}_H3K27me3_rep1.fragments.normalized.bedgraph" \
       "$OUT/processed/bedgraph/${group}_H3K27me3_rep2.fragments.normalized.bedgraph" |
       awk 'BEGIN{OFS="\t"} {v=$4+$5;if(v>0)printf "%s\t%d\t%d\t%.12g\n",$1,$2,$3,v}' > "$bg"
-    "$PY" "$HERE/to_bigwig.py" "$SIZES" "$bg" "$OUT/processed/bw/${group}_Merge.fragments.normalized.bw"
+    "$PY" "$ROOT/utils/to_bigwig.py" "$SIZES" "$bg" "$OUT/processed/bw/${group}_Merge.fragments.normalized.bw"
 done
 echo COMPLETE > "$OUT/state/pipeline.status"
 echo "Done: $OUT/processed/bw"
