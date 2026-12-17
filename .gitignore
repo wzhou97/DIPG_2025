@@ -1,10 +1,19 @@
+# Raw data files
+*.fastq
+*.fq.gz
+*.sam
+*.bam
+*.bam.bai
+*.bed
+*.bedgraph
+*.bw
+
+
 # History files
 .Rhistory
 .Rapp.history
 
 # Session Data files
-*.bw
-*.bigwig
 .RData
 .RDataTmp
 
