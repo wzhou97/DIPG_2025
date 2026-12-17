@@ -3,6 +3,8 @@
 .Rapp.history
 
 # Session Data files
+*.bw
+*.bigwig
 .RData
 .RDataTmp
 
